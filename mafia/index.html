@@ -114,6 +114,8 @@ button.vote{cursor:pointer}
 .tabs button[aria-pressed=true]{background:var(--sf2)}
 .tabs i{position:absolute;top:8px;right:12px;width:9px;height:9px;border-radius:50%;background:var(--red)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ann{border-color:var(--red)}
 .games{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .log{display:grid;gap:6px;padding:0;margin:0;list-style:none}
 .log li{padding:8px 12px;border-radius:10px;background:var(--sf2)}
@@ -320,14 +322,17 @@ const maxM=n=>Math.max(1,Math.floor((n-1)/2));
 const mCount=n=>Math.min(Math.max(1,H.cfg.m||autoM(n)),maxM(n));
 const alive=()=>H.P.map((_,i)=>i).filter(i=>H.al[i]);
 const majority=()=>Math.floor(alive().length/2)+1;
-function hostNew(){
-  H={code:rid(4),gid:'',ph:'lobby',nN:0,nD:0,xn:0,xg:0,P:[],self:-1,R:'',al:[],cfg:{gm:false,m:0,d:true,x:true,rv:true,day1:false,t:3,snd:true,me:true,nm:clean(ME.nm)},acts:{},votes:{},ext:{},ready:{},det:{},ls:{},E:[],ev:null,end:0,win:'',lastV:[],ver:0,excl:[],first:{}};
-  MODE='host';ui.tab='table';saveSess();render();enterRoom(H.code).then(hostSync);
+function hostNew(solo){
+  solo=!!solo;
+  H={solo,offline:[],code:rid(4),gid:'',ph:'lobby',nN:0,nD:0,xn:0,xg:0,P:[],self:-1,R:'',al:[],cfg:{gm:solo,m:0,d:true,x:true,rv:true,day1:false,t:3,snd:!solo,me:!solo,nm:clean(ME.nm)},acts:{},votes:{},ext:{},ready:{},det:{},ls:{},E:[],ev:null,end:0,win:'',lastV:[],ver:0,excl:[],first:{}};
+  MODE='host';CODE=H.code;ui.tab='table';saveSess();render();
+  if(!solo&&ROOM)enterRoom(H.code).then(hostSync);else hostSync();
 }
 function lobbyList(){
   const out=[],seen=new Set();
   if(H.cfg.me){out.push({id:ME.pid,nm:clean(H.cfg.nm)||'Host',pk:ME.pub,me:1});seen.add(ME.pid)}
-  for(const p of PEERS){const r=p.presence||{};
+  if(H.cfg.gm)for(const o of (H.offline||[])){if(seen.has(o.id))continue;seen.add(o.id);if(!H.first[o.id])H.first[o.id]=Date.now();out.push({id:o.id,nm:o.nm,pk:'',off:1})}
+  for(const p of (H.solo?[]:PEERS)){const r=p.presence||{};
     if(r.k!=='p'||r.g!==H.code||typeof r.id!=='string'||!/^p[a-z0-9]{7}$/.test(r.id)||typeof r.pk!=='string'||r.pk.length>120||seen.has(r.id)||H.excl.includes(r.id))continue;
     seen.add(r.id);if(!H.first[r.id])H.first[r.id]=Date.now();out.push({id:r.id,nm:clean(r.nm)||'Player',pk:r.pk})}
   return out.sort((a,b)=>(a.me?-1:b.me?1:(H.first[a.id]||0)-(H.first[b.id]||0))).slice(0,MAXP);
@@ -366,7 +371,7 @@ let pend=null,pendKey='';
 function later(k,ms,fn){if(pendKey===k)return;clearTimeout(pend);pendKey=k;pend=setTimeout(()=>{pendKey='';pend=null;fn()},ms)}
 function tick(){
   if(!H)return;const al=alive();
-  if(H.ph==='roles'&&al.every(i=>H.ready[i]))later('begin',1800,()=>H.ph==='roles'&&begin());
+  if(H.ph==='roles'&&!H.cfg.gm&&al.every(i=>H.ready[i]))later('begin',1800,()=>H.ph==='roles'&&begin());
   else if(H.ph==='night'&&al.every(i=>H.acts[i]!==undefined))later('dawn',2600,()=>H.ph==='night'&&dawn());
   else if(H.ph==='day'&&H.end&&Date.now()>=H.end){H.xn++;H.ext={};go('ext')}
   else if(H.ph==='ext'&&!H.cfg.gm){const yes=al.filter(i=>H.ext[i]===1).length,no=al.filter(i=>H.ext[i]===0).length,mj=majority();
@@ -375,7 +380,7 @@ function tick(){
   else if(H.ph==='vote'&&al.every(i=>H.votes[i]!==undefined))later('close',4000,()=>H.ph==='vote'&&closeVote());
 }
 function go(ph){
-  clearTimeout(pend);pendKey='';H.ph=ph;H.xm=0;
+  clearTimeout(pend);pendKey='';H.ph=ph;H.xm=0;H.ann=null;ui.gopen=null;
   if(ph==='night'){H.nN++;H.acts={};H.ns=0;H.gn={m:null,d:null,x:null};H.gdie=null}
   if(ph==='day'){H.nD++;H.xn=0;H.xg=0;H.end=Date.now()+H.cfg.t*60000}
   if(ph==='vote'){H.votes={};H.end=0;H.gout=null}
@@ -400,27 +405,41 @@ function closeVote(){
   if(best===null||tie){H.ev={k:'tie'};H.E.push(['t',H.nD])}else if(best<0){H.ev={k:'skip'};H.E.push(['t',H.nD])}else{H.al[best]=0;H.ev={k:'out',i:best};H.E.push(['o',H.nD,best])}
   if(!win())go('verdict');
 }
-function win(){const al=alive(),m=al.filter(i=>H.R[i]==='m').length,t=al.length-m;const w=m===0?'t':m>=t?'m':'';if(!w)return false;H.win=w;go('end');return true}
+function ruleWin(){const al=alive(),m=al.filter(i=>H.R[i]==='m').length,t=al.length-m;return m===0?'t':m>=t?'m':''}
+function endGame(w){H.win=w;go('end')}
+function win(){const w=ruleWin();if(!w||H.cfg.gm)return false;H.win=w;go('end');return true}
 function startErr(){const n=H.P.length,m=mCount(n),sp=m+(H.cfg.d?1:0)+(H.cfg.x?1:0);
   if(H.cfg.me&&!clean(H.cfg.nm))return 'Add your name, or turn off playing from this phone.';
   if(n<3)return `Need at least 3 players. ${n} so far.`;
   if(sp>n)return 'Not enough players for these roles. Turn off the Doctor or Detective.';
   if(m>=n-m)return 'Too many mafia for this many players.';return ''}
+/* Each player's last two roles live on the god's phone. A deal is drawn at random again and again until
+   nobody gets the same role a third time in a row; if that is impossible, the deal with fewest repeats wins. */
+function deal(pool){
+  const hist=LS.get('hist')||{},key=p=>p.pk?p.id:'n:'+p.nm.toLowerCase();
+  let best=null,bs=1e9;
+  for(let t=0;t<800;t++){const a=shuffle([...pool]);let sc=0;
+    H.P.forEach((p,i)=>{const h=hist[key(p)]||'';if(h.length>=2&&h[h.length-1]===a[i]&&h[h.length-2]===a[i])sc+=a[i]==='v'?1:10});
+    if(sc<bs){bs=sc;best=a;if(!sc)break}}
+  H.P.forEach((p,i)=>{const k=key(p);hist[k]=((hist[k]||'')+best[i]).slice(-2)});
+  const ks=Object.keys(hist);if(ks.length>300)ks.slice(0,ks.length-300).forEach(k=>delete hist[k]);
+  LS.set('hist',hist);return best.join('');
+}
 function startGame(){
   if(startErr())return;const n=H.P.length,m=mCount(n);
   H.P=H.P.map(p=>({id:p.id,nm:p.nm,pk:p.pk}));H.self=H.P.findIndex(p=>p.id===ME.pid);
-  H.R=shuffle([...'m'.repeat(m),...(H.cfg.d?'d':''),...(H.cfg.x?'x':''),...'v'.repeat(n-m-(H.cfg.d?1:0)-(H.cfg.x?1:0))]).join('');
+  H.R=deal([...'m'.repeat(m),...(H.cfg.d?'d':''),...(H.cfg.x?'x':''),...'v'.repeat(n-m-(H.cfg.d?1:0)-(H.cfg.x?1:0))]);
   Object.assign(H,{al:H.P.map(()=>1),gid:rid(5),nN:0,nD:0,xn:0,xg:0,acts:{},votes:{},ext:{},ready:{},det:{},ls:{},E:[],ev:null,end:0,win:'',lastV:[]});
   for(const k in ctCache)delete ctCache[k];go('roles');
 }
 function setMode(gm){
-  if(!H||!!H.cfg.gm===gm)return;const running=!['lobby','end'].includes(H.ph),key='mode'+(gm?1:0);
+  if(!H||H.solo||!!H.cfg.gm===gm)return;const running=!['lobby','end'].includes(H.ph),key='mode'+(gm?1:0);
   const apply=()=>{ui.confirm='';H.cfg.gm=gm;H.cfg.snd=!gm;if(gm)H.cfg.me=false;if(H.ph!=='lobby')toLobby();else hostSync();toast(gm?'Host is god now. Everyone switched over.':'The phone is the god now. Everyone switched over.')};
   if(!running)return apply();
   if(ui.confirm===key)return apply();
   ui.confirm=key;paintTop();toast(gm?'Tap again: restart with the host as god':'Tap again: restart with the phone as god');setTimeout(()=>{if(ui.confirm===key){ui.confirm='';paintTop()}},3500);
 }
-function toLobby(){clearTimeout(pend);pendKey='';hush();H.ph='lobby';H.win='';H.ev=null;H.end=0;H.ver++;hostSync()}
+function toLobby(){clearTimeout(pend);pendKey='';hush();ui.pass=null;ui.gopen=null;H.ph='lobby';H.win='';H.ev=null;H.end=0;H.ver++;hostSync()}
 function secretOf(i){
   const r=H.R[i],idx=H.P.map((_,j)=>j);let team='',det='',pk='',ls='';
   if(r==='m'){team=idx.filter(j=>j!==i&&H.R[j]==='m').join(',');if(H.ph==='night')pk=idx.filter(j=>H.R[j]==='m'&&H.acts[j]!==undefined).map(j=>j+'>'+H.acts[j]).join(',')}
@@ -437,7 +456,7 @@ function pubState(){
   const s={v:H.ver,g:H.ph==='lobby'?H.code:H.gid,ph:H.ph,nN:H.nN,nD:H.nD,P:H.P.map(p=>[p.id,p.nm]),t:H.cfg.t,gm:H.cfg.gm?1:0};
   if(H.ph==='lobby'){s.X=H.excl;return s}
   const n=H.P.length;
-  Object.assign(s,{gm:H.cfg.gm?1:0,al:H.al.join(''),c:[mCount(n),H.cfg.d?1:0,H.cfg.x?1:0],end:H.end,ev:H.ev,xg:H.xg,xn:H.xn,xm:H.xm?1:0});
+  Object.assign(s,{an:H.ann||null,al:H.al.join(''),c:[mCount(n),H.cfg.d?1:0,H.cfg.x?1:0],end:H.end,ev:H.ev,xg:H.xg,xn:H.xn,xm:H.xm?1:0});
   if(H.cfg.rv)s.D=H.P.map((_,i)=>H.al[i]?'.':H.R[i]).join('');
   const flags=o=>H.P.map((_,i)=>o[i]!==undefined?1:0).join('');
   if(H.ph==='roles')s.dn=H.P.map((_,i)=>H.ready[i]?1:0).join('');
@@ -454,7 +473,7 @@ async function publish(){
   if(!CH||!H)return;if(pubBusy){pubAgain=true;return}pubBusy=true;
   try{do{pubAgain=false;
     const s=pubState();let x=[];
-    if(H.ph!=='lobby'&&H.ph!=='end')x=await Promise.all(H.P.map(async(p,i)=>{if(i===H.self)return '';const pt=secretOf(i),c=ctCache[p.id];if(c&&c.pt===pt)return c.ct;try{const ct=await seal(p.pk,pt);ctCache[p.id]={pt,ct};return ct}catch(e){return ''}}));
+    if(H.ph!=='lobby'&&H.ph!=='end')x=await Promise.all(H.P.map(async(p,i)=>{if(i===H.self||!p.pk)return '';const pt=secretOf(i),c=ctCache[p.id];if(c&&c.pt===pt)return c.ct;try{const ct=await seal(p.pk,pt);ctCache[p.id]={pt,ct};return ct}catch(e){return ''}}));
     const obj={k:'h',g:H.code,pk:ME.pub,s,x};
     const size=o=>new TextEncoder().encode(JSON.stringify(o)).length;
     if(size(obj)>4000)s.L=[];if(size(obj)>4000)toast('Too much to sync. Try fewer players.');
@@ -535,7 +554,7 @@ function extBox(s,me,interactive){
 }
 function logList(s){
   const L=s.L||[],nm=i=>nmOf(s,i);
-  const line=e=>({k:`Night ${e[1]}: ${nm(e[2])} was killed`,q:`Night ${e[1]}: nobody died`,o:`Day ${e[1]}: ${nm(e[2])} was voted out`,t:`Day ${e[1]}: no one was eliminated`,m:`Night ${e[1]}: the mafia went after ${nm(e[2])}`,s:`Night ${e[1]}: the doctor saved ${nm(e[2])}`,x:`Night ${e[1]}: the detective checked ${nm(e[2])} (${e[3]?'Mafia':'not Mafia'})`})[e[0]]||'';
+  const line=e=>({g:`The god marked ${nm(e[2])} dead`,r:`The god brought ${nm(e[2])} back`,k:`Night ${e[1]}: ${nm(e[2])} was killed`,q:`Night ${e[1]}: nobody died`,o:`Day ${e[1]}: ${nm(e[2])} was voted out`,t:`Day ${e[1]}: no one was eliminated`,m:`Night ${e[1]}: the mafia went after ${nm(e[2])}`,s:`Night ${e[1]}: the doctor saved ${nm(e[2])}`,x:`Night ${e[1]}: the detective checked ${nm(e[2])} (${e[3]?'Mafia':'not Mafia'})`})[e[0]]||'';
   return L.length?`<details class="card"${s.ph==='end'?' open':''}><summary>What happened</summary><ul class="log" style="margin-top:10px">${L.map(e=>`<li class="${'msx'.includes(e[0])?'sec':''}">${line(e)}</li>`).join('')}</ul></details>`:'';
 }
 const two=(key,label,cls='btn wide')=>`<button class="${cls}" data-act="${key}">${ui.confirm===key?'Tap again to confirm':label}</button>`;
@@ -544,6 +563,7 @@ const two=(key,label,cls='btn wide')=>`<button class="${cls}" data-act="${key}">
 function playerPhase(s,i,sec){
   const live=s.al&&s.al[i]==='1',ph=s.ph;
   let h=`<h1>${esc(title(s))}</h1><div class="narr"><p>${esc(story(s))}</p></div>`;
+  if(s.an&&s.P[s.an.i])h+=`<div class="card ann"><p><b>${nmOf(s,s.an.i)}</b> ${s.an.k==='d'?'has been marked dead by the god.':'is back in the game.'}</p></div>`;
   const out=`<div class="card"><h2>You are out</h2><p class="mut">Stay quiet and enjoy the show. No hints to the living.</p></div>`;
   if(ph==='roles'){const done=(s.dn||'')[i]==='1'||ui.sent[s.g+'R']!==undefined;h+=roleCard(sec,s)+(done?`<div class="card"><p><b>Ready.</b> <span class="mut">Waiting for the others to check their roles.</span></p></div>`:`<button class="btn pri wide" data-act="ready" ${sec?'':'disabled'}>I’ve seen my role</button>`);return h}
   if(ph==='night'){h+=!live?out:s.gm?`<div class="card"><h2>Eyes closed</h2><p class="mut">Put your phone face down and listen to the god. Open your eyes only when your role is called.</p></div>`:nightPanel(s,i,sec);return h+roleCard(sec,s)}
@@ -583,6 +603,7 @@ function viewHome(){
   ${open.length?`<div class="games">${open.map(p=>`<button class="ib" data-code="${esc(p.presence.g)}">${esc(p.presence.g.toUpperCase())}${p.presence.nm?' · '+esc(clean(p.presence.nm)):''}</button>`).join('')}</div>`:''}
   <button class="btn pri wide" style="margin-top:16px" data-act="join" ${off?'disabled':''}>Join game</button>${ui.err?`<p class="err">${esc(ui.err)}</p>`:''}</div>
   <div class="card"><h2>Be the god</h2><p class="mut" style="margin-bottom:14px">Put this phone in the middle of the table with the sound up and keep its screen on: every other phone connects through it. You can still play from it too.</p><button class="btn wide" data-act="host" ${off?'disabled':''}>Host a new game</button></div>
+  <div class="card"><h2>No phones or no internet?</h2><p class="mut" style="margin-bottom:14px">Run the whole game on this phone. You are the god: add players by name and pass the phone so each one sees their role in secret.</p><button class="btn wide" data-act="solo">Start an offline game</button></div>
   <details class="card"><summary>How to play</summary><ol>
   <li>One phone taps <b>Host a new game</b> and becomes the god. It shares the link; everyone else opens it, types their name and taps <b>Join game</b>. No sign-up needed.</li>
   <li>The god deals roles. Press and hold your card to see yours: Mafia, Doctor, Detective or Villager.</li>
@@ -654,6 +675,7 @@ function gPick(k,list,sel,dis){
 function gSuggest(){const m=H.gn.m,d=H.gn.d,doc=holders('d')[0];if(m==null||m<0)return -1;if(doc!=null&&H.al[doc]&&d===m)return -1;return m}
 function gSummary(){
   const g=H.gn,doc=holders('d')[0],det=holders('x')[0],a=[];
+  if(g.m==null&&g.d==null&&g.x==null)return 'You didn’t record any picks tonight. Just choose who died, if anyone.';
   a.push(g.m!=null&&g.m>=0?`The Mafia chose ${esc(gName(g.m))}.`:'The Mafia chose no one.');
   if(H.cfg.d)a.push(doc!=null&&H.al[doc]?(g.d!=null&&g.d>=0?`The Doctor saved ${esc(gName(g.d))}.`:'The Doctor saved no one.'):'The Doctor is dead.');
   if(H.cfg.x&&det!=null&&H.al[det]&&g.x!=null&&g.x>=0)a.push(`The Detective checked ${esc(gName(g.x))} (${H.R[g.x]==='m'?'Mafia':'not Mafia'}).`);
@@ -663,15 +685,15 @@ function gSummary(){
 function gNight(){
   const steps=gSteps(),st=steps[H.ns],al=alive();let body='',ready=true;
   const who=r=>holders(r).map(i=>esc(gName(i))+(H.al[i]?'':' (dead)')).join(', ')||'none';
-  const tip='<p class="mut" style="margin:6px 0 12px">Tap who they point at.</p>';
+  const tip='<p class="mut" style="margin:6px 0 12px">Optional: tap who they point at so the app keeps track, or just move on.</p>';
   if(st==='sleep')body='<p class="mut">Wait until every eye is closed and every phone is face down.</p>';
   if(st==='m'){body=`<p><b>Mafia:</b> ${who('m')}</p>${tip}`+gPick('m',al.filter(i=>H.R[i]!=='m'),H.gn.m);ready=H.gn.m!=null}
   if(st==='d'){const doc=holders('d')[0],live=doc!=null&&H.al[doc],ls=live?H.ls[doc]:undefined;
     body=`<p><b>Doctor:</b> ${who('d')}</p>`+(live?tip+gPick('d',al,H.gn.d,ls>=0?ls:undefined):'<p class="mut" style="margin-top:6px">The Doctor is dead. Call them anyway and wait a few seconds, so nobody can tell.</p>');ready=!live||H.gn.d!=null}
   if(st==='x'){const det=holders('x')[0],live=det!=null&&H.al[det];
-    body=`<p><b>Detective:</b> ${who('x')}</p>`+(live?'<p class="mut" style="margin:6px 0 12px">Tap who they point at, then answer with your thumb.</p>'+gPick('x',al.filter(i=>i!==det),H.gn.x)+(H.gn.x!=null&&H.gn.x>=0?(H.R[H.gn.x]==='m'?'<p class="thumb" style="color:var(--red)">Thumbs up: in the Mafia</p>':'<p class="thumb" style="color:var(--ok)">Thumbs down: not Mafia</p>'):''):'<p class="mut" style="margin-top:6px">The Detective is dead. Call them anyway and wait a few seconds.</p>');ready=!live||H.gn.x!=null}
-  if(st==='wake')body=`<p style="margin-bottom:14px">${gSummary()}</p><h2>Who died tonight?</h2><p class="mut" style="margin-bottom:12px">Change it if you like. You’re the god.</p>`+gPick('die',al,H.gdie);
-  const next=st==='wake'?`<button class="btn pri" data-act="gmorning" ${H.gdie==null?'disabled':''}>${H.gdie==null?'Pick who died':H.gdie<0?'Announce: nobody died':'Announce: '+esc(gName(H.gdie))+' died'}</button>`:`<button class="btn pri${H.ns>0?'':' wide'}" data-act="gnext" ${ready?'':'disabled'}>${STEPNAME[steps[H.ns+1]]}</button>`;
+    body=`<p><b>Detective:</b> ${who('x')}</p>`+(live?'<p class="mut" style="margin:6px 0 12px">Optional: tap who they point at and the app shows your thumbs answer, or just move on.</p>'+gPick('x',al.filter(i=>i!==det),H.gn.x)+(H.gn.x!=null&&H.gn.x>=0?(H.R[H.gn.x]==='m'?'<p class="thumb" style="color:var(--red)">Thumbs up: in the Mafia</p>':'<p class="thumb" style="color:var(--ok)">Thumbs down: not Mafia</p>'):''):'<p class="mut" style="margin-top:6px">The Detective is dead. Call them anyway and wait a few seconds.</p>');ready=!live||H.gn.x!=null}
+  if(st==='wake')body=`<p style="margin-bottom:14px">${gSummary()}</p><h2>Who died tonight?</h2><p class="mut" style="margin-bottom:12px">Your call. You’re the god.</p>`+gPick('die',al,H.gdie);
+  const next=st==='wake'?`<button class="btn pri" data-act="gmorning" ${H.gdie==null?'disabled':''}>${H.gdie==null?'Pick who died':H.gdie<0?'Announce: nobody died':'Announce: '+esc(gName(H.gdie))+' died'}</button>`:`<button class="btn pri${H.ns>0?'':' wide'}" data-act="gnext">${STEPNAME[steps[H.ns+1]]}</button>`;
   return `<div class="card"><p class="mut">Step ${H.ns+1} of ${steps.length}</p>${body}</div><div class="${H.ns>0?'two':''}">${H.ns>0?'<button class="btn" data-act="gback">Back</button>':''}${next}</div>`;
 }
 function gNext(){const steps=gSteps();if(H.ns>=steps.length-1)return;H.ns++;if(steps[H.ns]==='wake')H.gdie=gSuggest();H.ver++;say(gSay());persist();render()}
@@ -689,18 +711,27 @@ function gOut(){
   if(t>=0&&H.al[t]){H.al[t]=0;H.ev={k:'out',i:t};H.E.push(['o',H.nD,t])}else{H.ev={k:'none'};H.E.push(['t',H.nD])}
   if(!win())go('verdict');
 }
-function godEyes(){return `<div class="card"><h2>Every role</h2><p class="mut" style="margin-bottom:12px">Only you see this. Keep your screen to yourself.</p><div class="list">${H.P.map((p,i)=>`<div class="who${H.al[i]?'':' dead'}">${av(p.nm)}<span class="grow"><span class="nm">${esc(p.nm)}</span></span><span class="tag" style="--rc:${ROLE[H.R[i]].c}">${ROLE[H.R[i]].n}</span></div>`).join('')}</div></div>`}
+function godEyes(){const al=alive(),mf=al.filter(i=>H.R[i]==='m').length;return `<div class="card"><h2>Alive and dead</h2><p style="margin-bottom:4px"><b>${al.length} alive</b> (${mf} Mafia, ${al.length-mf} town) · ${H.P.length-al.length} dead</p><p class="mut" style="margin-bottom:12px">Only you see roles. Tap a name to mark them dead, bring them back, or show them their role.</p><div class="list">${H.P.map((p,i)=>{const open=ui.gopen===i;
+  return `<button class="who${H.al[i]?'':' dead'}${open?' sel':''}" data-act="gopen" data-i="${i}">${av(p.nm)}<span class="grow"><span class="nm">${esc(p.nm)}</span>${p.pk?'':' <span class="mut">· no phone</span>'}</span><span class="tag" style="--rc:${ROLE[H.R[i]].c}">${ROLE[H.R[i]].n}</span></button>${open?`<div class="two"><button class="btn${H.al[i]?' pri':''}" data-act="${H.al[i]?'gkill':'grev'}" data-i="${i}">${H.al[i]?'Mark dead':'Bring back'}</button><button class="btn" data-act="pass" data-i="${i}">Show their role</button></div>`:''}`}).join('')}</div></div>`}
+function godControls(){return `<div class="card"><h2>God controls</h2><p class="mut" style="margin-bottom:12px">Jump to any part of the game, or end it.</p><div class="three"><button class="btn" data-act="jn">Night</button><button class="btn" data-act="jd">Day</button><button class="btn" data-act="jv">Vote</button></div><div class="two" style="margin-top:10px">${two('endt','Town wins','btn')}${two('endm','Mafia wins','btn')}</div></div>`}
+function passView(i){
+  const s=pubState(),p=H.P[i],sec=parseSecret(secretOf(i));
+  return `<h1>Pass the phone</h1><div class="narr"><p>Hand this phone to <b>${esc(p.nm)}</b>. ${esc(p.nm)}: press and hold the card to see your role, then tap Done.</p></div>${roleCard(sec,s)}<button class="btn pri wide" data-act="passdone" data-i="${i}">Done, give it back to the god</button>`;
+}
+function godKill(i,dead){if(!H||!H.P[i]||!!H.al[i]===!dead)return;H.al[i]=dead?0:1;H.E.push([dead?'g':'r',0,i]);H.ann={k:dead?'d':'a',i};H.ver++;ui.gopen=null;publish();persist();render();toast(dead?`${H.P[i].nm} is marked dead`:`${H.P[i].nm} is back in the game`)}
 function viewGod(){
-  const s=pubState(),ph=H.ph,L=gLines();
+  if(ui.pass!=null&&H.P[ui.pass])return passView(ui.pass);
+  const s=pubState(),ph=H.ph,L=gLines(),rw=ph!=='end'&&ph!=='roles'?ruleWin():'';
   let h=`<h1>${esc(title(s))}</h1><div class="card script"><p class="mut">Say:</p><p class="say">${esc(L[0])}</p>${L[1]?`<p class="mut" style="margin-top:12px">When they’re done, say:</p><p class="say">${esc(L[1])}</p>`:''}<button class="ib" style="margin-top:12px" data-act="sayg">Read it aloud</button></div>`;
-  if(ph==='roles')h+=progress(s,'have seen their role')+two('begin',H.cfg.day1?'Start the first day':'Start the night','btn pri wide');
+  if(rw)h+=`<div class="card ann"><h2>${rw==='t'?'The town has won':'The mafia has won'}</h2><p class="mut" style="margin-bottom:12px">By the rules the game is over. End it now, or keep playing your way.</p><button class="btn pri wide" data-act="endrule">End the game</button></div>`;
+  if(ph==='roles'){const k=H.P.filter((_,i)=>H.ready[i]).length;h+=`<div class="card"><h2>${k} of ${H.P.length} have seen their role</h2><div class="list">${H.P.map((p,i)=>`<div class="who">${av(p.nm)}<span class="grow">${esc(p.nm)}${p.pk?'':' <span class="mut">· no phone</span>'}</span>${H.ready[i]?'<span class="ok">Done</span>':p.pk?'<span class="mut">Waiting</span>':`<button class="ib" data-act="pass" data-i="${i}">Show role</button>`}</div>`).join('')}</div></div>`+`<button class="btn pri wide" data-act="begin">${H.cfg.day1?'Start the first day':'Start the night'}</button>`}
   if(ph==='night')h+=gNight();
   if(ph==='day')h+=timer(s)+`<div class="two"><button class="btn" data-act="plus">Add 1 minute</button>${two('openvote','Stop and vote','btn pri')}</div>`;
   if(ph==='ext')h+=`<div class="card"><h2>More time?</h2><p class="mut" style="margin-bottom:12px">Count the hands. It’s your call.</p><div class="two"><button class="btn pri" data-act="g1">Allow +1 min</button><button class="btn pri" data-act="g2">Allow +2 min</button></div><button class="btn wide" style="margin-top:10px" data-act="tovote">No, vote now</button></div>`;
   if(ph==='vote')h+=`<div class="card"><h2>Who did the town vote out?</h2><p class="mut" style="margin-bottom:12px">Pick “No one” for a tie.</p>${gPick('out',alive(),H.gout)}<button class="btn pri wide" style="margin-top:14px" data-act="gout" ${H.gout==null?'disabled':''}>${H.gout==null?'Pick who goes':H.gout<0?'Announce: nobody goes':'Announce: '+esc(gName(H.gout))+' is out'}</button></div>`;
   if(ph==='verdict')h+=`<button class="btn pri wide" data-act="nightfall">Night falls</button>`;
   if(ph==='end')h+=`<button class="btn pri wide" data-act="again">New game, same table</button>`;
-  h+=godEyes()+logList({...s,L:H.E});
+  h+=godEyes()+(ph!=='end'?godControls():'')+logList({...s,L:H.E});
   return h+(ph!=='end'?two('restart','Restart as a new game','btn ghost'):'')+two('close','Close this game','btn ghost');
 }
 const invite=()=>location.origin+location.pathname+'#'+(H?H.code:CODE);
@@ -711,9 +742,10 @@ function hostLobby(){
   const sw=(k,label,hint)=>`<div class="set"><span>${label}${hint?`<small>${hint}</small>`:''}</span><button class="sw" role="switch" aria-checked="${!!c[k]}" aria-label="${label}" data-tog="${k}"><span></span></button></div>`;
   const step=(k,label,val,hint)=>`<div class="set"><span>${label}${hint?`<small>${hint}</small>`:''}</span><span class="step"><button class="ib" data-act="${k}-" aria-label="Fewer">−</button><b>${val}</b><button class="ib" data-act="${k}+" aria-label="More">+</button></span></div>`;
   return `<h1>${c.gm?'You are the god':'This phone is the god'}</h1>
-  <div class="card"><p class="mut">${c.gm?'You run the game from this phone with a full script, see every role and pick who dies. You don’t play.':'The phone narrates, collects everyone’s night moves and counts the votes. You can play from it too.'} Change it with <b>Host is god</b> at the top; everyone who joined follows.</p></div>
-  <div class="card"><p class="mut">Join code</p><div class="big">${esc(H.code.toUpperCase())}</div><p style="margin-top:8px">Send everyone the invite link. They type their name and tap <b>Join game</b>; the code is filled in for them.</p><button class="btn pri wide" style="margin-top:14px" data-act="share">Share invite link</button><p class="mut" style="margin-top:10px;overflow-wrap:anywhere;font-size:14px">${esc(invite())}</p></div>
-  <div class="card"><div class="row"><h2 class="grow" style="margin:0">At the table</h2><span class="chip">${n}/${MAXP}</span></div><div class="list" style="margin-top:12px">${H.P.map(p=>`<div class="who">${av(p.nm)}<span class="grow">${esc(p.nm)}${p.me?' <span class="mut">· you, on this phone</span>':''}</span>${p.me?'':`<button class="ib" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.nm)}">✕</button>`}</div>`).join('')||'<p class="mut">No one yet. Names appear here as people join.</p>'}</div>
+  <div class="card"><p class="mut">${H.solo?'Offline game: everything runs on this phone, no internet needed. You run it with a full script, see every role and decide who dies.':c.gm?'You run the game from this phone with a full script, see every role and pick who dies. You don’t play.':'The phone narrates, collects everyone’s night moves and counts the votes. You can play from it too.'}${H.solo?'':' Change it with <b>Host is god</b> at the top; everyone who joined follows.'}</p></div>
+  ${H.solo?'':`<div class="card"><p class="mut">Join code</p><div class="big">${esc(H.code.toUpperCase())}</div><p style="margin-top:8px">Send everyone the invite link. They type their name and tap <b>Join game</b>; the code is filled in for them.</p><button class="btn pri wide" style="margin-top:14px" data-act="share">Share invite link</button><p class="mut" style="margin-top:10px;overflow-wrap:anywhere;font-size:14px">${esc(invite())}</p></div>`}
+  ${c.gm?`<div class="card"><h2>${H.solo?'Add the players':'Players without a phone'}</h2><p class="mut">${H.solo?'Type each name. After dealing, pass this phone so everyone sees their role.':'Add them by name. After dealing, pass this phone so they can see their role.'}</p><div class="row" style="margin-top:12px"><input id="on" class="tx grow" style="width:auto" maxlength="16" value="${esc(ui.on||'')}" placeholder="Name" autocomplete="off"><button class="btn" data-act="addoff">Add</button></div></div>`:''}
+  <div class="card"><div class="row"><h2 class="grow" style="margin:0">At the table</h2><span class="chip">${n}/${MAXP}</span></div><div class="list" style="margin-top:12px">${H.P.map(p=>`<div class="who">${av(p.nm)}<span class="grow">${esc(p.nm)}${p.me?' <span class="mut">· you, on this phone</span>':p.off?' <span class="mut">· no phone</span>':''}</span>${p.me?'':`<button class="ib" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.nm)}">✕</button>`}</div>`).join('')||'<p class="mut">No one yet. Names appear here as people join.</p>'}</div>
   ${H.excl.length?`<button class="btn ghost" data-act="unkick">Let removed players back in (${H.excl.length})</button>`:''}</div>
   <div class="card"><h2>Setup</h2>
   ${c.gm?'':sw('me','Play from this phone too','The god’s phone also gets a secret role')}
@@ -730,11 +762,11 @@ function hostLobby(){
 
 /* ---------- render ---------- */
 function paintTop(){
-  const live=MODE&&CODE,hp=MODE==='play'&&hostPeer(),gm=MODE==='host'&&H?!!H.cfg.gm:!!(hp&&hp.presence.s&&hp.presence.s.gm);
+  const solo=!!(H&&H.solo&&MODE==='host'),live=MODE&&CODE&&!solo,hp=MODE==='play'&&hostPeer(),gm=MODE==='host'&&H?!!H.cfg.gm:!!(hp&&hp.presence.s&&hp.presence.s.gm);
   $('#chip').innerHTML=live?`<span class="chip">${esc(CODE.toUpperCase())}${MODE==='play'&&hp&&gm?' · Host is god':''}</span>`:'';
   const ask=ui.confirm==='mode0'||ui.confirm==='mode1';
-  $('#mode').innerHTML=MODE==='host'&&H?`<div class="hg"><span>Host is god<small>${ask?'Tap again to restart the game this way':gm?'You run it with a script and see every role':'The phone runs the game'}</small></span><button class="sw${ask?' ask':''}" role="switch" aria-checked="${gm}" aria-label="Host is god" data-mode="${gm?0:1}"><span></span></button></div>`:'';
-  $('#conn').className='dot '+(CONN==='on'?'on':CONN==='off'||CONN==='none'?'off':'');
+  $('#mode').innerHTML=MODE==='host'&&H&&!solo?`<div class="hg"><span>Host is god<small>${ask?'Tap again to restart the game this way':gm?'You run it with a script and see every role':'The phone runs the game'}</small></span><button class="sw${ask?' ask':''}" role="switch" aria-checked="${gm}" aria-label="Host is god" data-mode="${gm?0:1}"><span></span></button></div>`:'';
+  $('#conn').hidden=solo;$('#conn').className='dot '+(CONN==='on'?'on':CONN==='off'||CONN==='none'?'off':'');
   $('#conn').title=CONN==='on'?'Connected':CONN==='none'?'Live play unavailable':'Connecting';
   const snd=$('#snd');snd.hidden=MODE!=='host'||!H;if(H)snd.textContent=H.cfg.snd?'Voice':'Muted';
 }
@@ -770,7 +802,12 @@ document.addEventListener('click',e=>{
   const act={
     join(){const nm=clean(ME.nm),cd=ui.code;if(!nm){ui.err='Type your name first.';return render()}if(!/^[a-z0-9]{4}$/.test(cd)){ui.err='The code is 4 letters or numbers.';return render()}ui.err='';enterPlay(cd)},
     host(){try{window.speechSynthesis&&window.speechSynthesis.speak(new SpeechSynthesisUtterance(' '))}catch(e){}hostNew()},
-    kick(){H.excl.push(b.dataset.id);hostSync()},unkick(){H.excl=[];hostSync()},
+    kick(){const id=b.dataset.id;if(/^o/.test(id))H.offline=(H.offline||[]).filter(o=>o.id!==id);else H.excl.push(id);hostSync()},
+    solo(){hostNew(true)},
+    addoff(){const nm=clean(ui.on);if(!nm)return toast('Type a name first');if(H.P.length>=MAXP)return toast('The table is full');(H.offline=H.offline||[]).push({id:'o'+rid(7),nm});ui.on='';hostSync();const el=$('#on');el&&el.focus()},
+    gopen(){const i=+b.dataset.i;ui.gopen=ui.gopen===i?null:i;render()},gkill(){godKill(+b.dataset.i,true)},grev(){godKill(+b.dataset.i,false)},
+    pass(){ui.pass=+b.dataset.i;ui.peek=false;ui.gopen=null;render();window.scrollTo(0,0)},passdone(){const i=+b.dataset.i;if(H.ph==='roles')H.ready[i]=1;ui.pass=null;ui.peek=false;H.ver++;publish();persist();render()},
+    jn(){go('night')},jd(){H.ev=null;go('day')},jv(){go('vote')},endt(){twoStep('endt',()=>endGame('t'))},endm(){twoStep('endm',()=>endGame('m'))},endrule(){const w=ruleWin();if(w)endGame(w)},unkick(){H.excl=[];hostSync()},
     'm-'(){H.cfg.m=Math.max(1,mCount(H.P.length)-1);hostSync()},'m+'(){H.cfg.m=Math.min(maxM(H.P.length),mCount(H.P.length)+1);hostSync()},
     't-'(){H.cfg.t=Math.max(1,H.cfg.t-1);hostSync()},'t+'(){H.cfg.t=Math.min(15,H.cfg.t+1);hostSync()},
     start(){startGame()},
@@ -793,9 +830,11 @@ document.addEventListener('click',e=>{
 document.addEventListener('input',e=>{const t=e.target;
   if(t.id==='nm'){ME.nm=t.value.slice(0,16);LS.set('nm',ME.nm);if(MODE==='play')pres({nm:clean(ME.nm)})}
   if(t.id==='cd'){ui.code=t.value.toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,4)}
+  if(t.id==='on'){ui.on=t.value.slice(0,16)}
   if(t.id==='hn'){H.cfg.nm=t.value.slice(0,16);ME.nm=H.cfg.nm;LS.set('nm',ME.nm);clearTimeout(hn);hn=setTimeout(hostSync,250)}
 });
 let hn=null;
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='on'){e.preventDefault();const b=$('[data-act=addoff]');b&&b.click()}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.target.id==='cd'||e.target.id==='nm')&&!MODE){$('[data-act=join]')&&$('[data-act=join]').click()}});
 const peek=on=>{ui.peek=on;document.querySelectorAll('.rc').forEach(c=>c.classList.toggle('show',on))};
 document.addEventListener('pointerdown',e=>{if(e.target.closest('.rc')){e.preventDefault();peek(true)}});
@@ -808,19 +847,18 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&ui.peek)pe
 async function start(hot){
   const h=location.hash.slice(1).toLowerCase();if(/^[a-z0-9]{4}$/.test(h))ui.code=h;
   render();
-  try{await initKeys()}catch(e){CONN='none';render();return}
+  let keys=true;try{await initKeys()}catch(e){keys=false}
   const use=window.claude&&window.claude.use;
-  if(use){try{ROOM=await window.claude.use('room')}catch(e){ROOM=null}try{TTS=await window.claude.use('tts')}catch(e){TTS=null}}
-  if(!ROOM){CONN='none';render();return}
-  CONN=ROOM.connected&&ROOM.connected()?'on':'wait';
-  ROOM.onPeers(c=>{LOBBY=c.peers;if(!MODE)render()},()=>{});
-  if(ROOM.onConnection)ROOM.onConnection(ok=>{CONN=ok?'on':'off';paintTop()});
+  if(use&&keys){try{ROOM=await window.claude.use('room')}catch(e){ROOM=null}try{TTS=await window.claude.use('tts')}catch(e){TTS=null}}
+  CONN=!ROOM?'none':ROOM.connected&&ROOM.connected()?'on':'wait';
+  if(ROOM){ROOM.onPeers(c=>{LOBBY=c.peers;if(!MODE)render()},()=>{});if(ROOM.onConnection)ROOM.onConnection(ok=>{CONN=ok?'on':'off';paintTop()})}
   let sess=(hot&&hot.sess)||LS.get('sess');const saved=(hot&&hot.H)||LS.get('host');
   if(ui.code&&sess&&sess.mode==='play'&&sess.code!==ui.code)sess=null;
-  if(sess&&sess.mode==='host'&&saved&&saved.code===sess.code){H=saved;MODE='host';await enterRoom(H.code);hostSync()}
-  else if(sess&&sess.mode==='play'&&/^[a-z0-9]{4}$/.test(sess.code||''))enterPlay(sess.code);
+  if(sess&&sess.mode==='host'&&saved&&saved.code===sess.code&&(saved.solo||ROOM)){H=saved;MODE='host';CODE=H.code;if(!H.solo)await enterRoom(H.code);hostSync()}
+  else if(ROOM&&sess&&sess.mode==='play'&&/^[a-z0-9]{4}$/.test(sess.code||''))enterPlay(sess.code);
   render();
 }
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
 const hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)try{hot.snapshot(()=>({H,sess:MODE?{mode:MODE,code:CODE}:null}))}catch(e){}
 if(hot&&hot.ready)hot.ready(start);else start(hot&&hot.data||{});
