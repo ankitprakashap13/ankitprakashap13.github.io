@@ -26,13 +26,16 @@ h1,h2,.disp{font-family:Limelight,Georgia,serif;font-weight:400;line-height:1.05
 h1{font-size:clamp(34px,8vw,48px)}
 h2{font-size:24px;margin-bottom:10px}
 p{margin:0}
-.bar{position:sticky;top:0;z-index:6;display:flex;align-items:center;gap:10px;padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));background:var(--bg);border-bottom:1px solid var(--ln)}
+.bar{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px max(16px,env(safe-area-inset-right)) 8px max(16px,env(safe-area-inset-left));background:var(--bg);border-bottom:1px solid var(--ln)}
 .brand{font-family:Limelight,Georgia,serif;font-size:24px;color:var(--red);margin-right:auto}
 .chip{font-weight:800;background:var(--sf2);padding:4px 12px;border-radius:99px;font-size:14px;letter-spacing:.06em}
-.seg{display:inline-flex;background:var(--sf2);border:1px solid var(--ln);border-radius:12px;padding:3px;gap:2px}
-.seg button{min-height:38px;min-width:44px;border:0;border-radius:9px;background:transparent;font-weight:800;cursor:pointer;color:var(--mut)}
-.seg button[aria-pressed=true]{background:var(--red);color:#fff}
-.seg button.ask{outline:2px solid var(--red)}
+#mode{flex-basis:100%;order:9}
+#mode:empty{display:none}
+.hg{display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:12px;background:var(--sf)}
+.hg span{flex:1;font-weight:800;line-height:1.25}
+.hg small{display:block;font-weight:400;color:var(--mut);font-size:13px}
+.hg .sw{margin:0}
+.hg .sw.ask{outline:3px solid var(--red);outline-offset:2px}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}
 .dot.on{background:var(--ok)}.dot.off{background:var(--red)}
 .scene{position:relative;height:clamp(120px,26vw,200px);overflow:hidden;border-bottom:1px solid var(--ln)}
@@ -412,10 +415,10 @@ function startGame(){
 }
 function setMode(gm){
   if(!H||!!H.cfg.gm===gm)return;const running=!['lobby','end'].includes(H.ph),key='mode'+(gm?1:0);
-  const apply=()=>{ui.confirm='';H.cfg.gm=gm;H.cfg.snd=!gm;if(gm)H.cfg.me=false;if(H.ph!=='lobby')toLobby();else hostSync();toast(gm?'v2: you are the god. Everyone moved to v2.':'v1: the phone is the god. Everyone moved to v1.')};
+  const apply=()=>{ui.confirm='';H.cfg.gm=gm;H.cfg.snd=!gm;if(gm)H.cfg.me=false;if(H.ph!=='lobby')toLobby();else hostSync();toast(gm?'Host is god now. Everyone switched over.':'The phone is the god now. Everyone switched over.')};
   if(!running)return apply();
   if(ui.confirm===key)return apply();
-  ui.confirm=key;paintTop();toast(`Tap ${gm?'v2':'v1'} again to restart this game in ${gm?'v2':'v1'} mode`);setTimeout(()=>{if(ui.confirm===key){ui.confirm='';paintTop()}},3500);
+  ui.confirm=key;paintTop();toast(gm?'Tap again: restart with the host as god':'Tap again: restart with the phone as god');setTimeout(()=>{if(ui.confirm===key){ui.confirm='';paintTop()}},3500);
 }
 function toLobby(){clearTimeout(pend);pendKey='';hush();H.ph='lobby';H.win='';H.ev=null;H.end=0;H.ver++;hostSync()}
 function secretOf(i){
@@ -668,7 +671,7 @@ function gNight(){
   if(st==='x'){const det=holders('x')[0],live=det!=null&&H.al[det];
     body=`<p><b>Detective:</b> ${who('x')}</p>`+(live?'<p class="mut" style="margin:6px 0 12px">Tap who they point at, then answer with your thumb.</p>'+gPick('x',al.filter(i=>i!==det),H.gn.x)+(H.gn.x!=null&&H.gn.x>=0?(H.R[H.gn.x]==='m'?'<p class="thumb" style="color:var(--red)">Thumbs up: in the Mafia</p>':'<p class="thumb" style="color:var(--ok)">Thumbs down: not Mafia</p>'):''):'<p class="mut" style="margin-top:6px">The Detective is dead. Call them anyway and wait a few seconds.</p>');ready=!live||H.gn.x!=null}
   if(st==='wake')body=`<p style="margin-bottom:14px">${gSummary()}</p><h2>Who died tonight?</h2><p class="mut" style="margin-bottom:12px">Change it if you like. You’re the god.</p>`+gPick('die',al,H.gdie);
-  const next=st==='wake'?`<button class="btn pri" data-act="gmorning" ${H.gdie==null?'disabled':''}>${H.gdie==null?'Pick who died':H.gdie<0?'Announce: nobody died':'Announce: '+esc(gName(H.gdie))+' died'}</button>`:`<button class="btn pri" data-act="gnext" ${ready?'':'disabled'}>${STEPNAME[steps[H.ns+1]]}</button>`;
+  const next=st==='wake'?`<button class="btn pri" data-act="gmorning" ${H.gdie==null?'disabled':''}>${H.gdie==null?'Pick who died':H.gdie<0?'Announce: nobody died':'Announce: '+esc(gName(H.gdie))+' died'}</button>`:`<button class="btn pri${H.ns>0?'':' wide'}" data-act="gnext" ${ready?'':'disabled'}>${STEPNAME[steps[H.ns+1]]}</button>`;
   return `<div class="card"><p class="mut">Step ${H.ns+1} of ${steps.length}</p>${body}</div><div class="${H.ns>0?'two':''}">${H.ns>0?'<button class="btn" data-act="gback">Back</button>':''}${next}</div>`;
 }
 function gNext(){const steps=gSteps();if(H.ns>=steps.length-1)return;H.ns++;if(steps[H.ns]==='wake')H.gdie=gSuggest();H.ver++;say(gSay());persist();render()}
@@ -708,7 +711,7 @@ function hostLobby(){
   const sw=(k,label,hint)=>`<div class="set"><span>${label}${hint?`<small>${hint}</small>`:''}</span><button class="sw" role="switch" aria-checked="${!!c[k]}" aria-label="${label}" data-tog="${k}"><span></span></button></div>`;
   const step=(k,label,val,hint)=>`<div class="set"><span>${label}${hint?`<small>${hint}</small>`:''}</span><span class="step"><button class="ib" data-act="${k}-" aria-label="Fewer">−</button><b>${val}</b><button class="ib" data-act="${k}+" aria-label="More">+</button></span></div>`;
   return `<h1>${c.gm?'You are the god':'This phone is the god'}</h1>
-  <div class="card"><h2>${c.gm?'v2: a person is the god':'v1: the phone is the god'}</h2><p class="mut">${c.gm?'You run the game from this phone with a full script, see every role and pick who dies. You don’t play.':'The phone narrates, collects everyone’s night moves and counts the votes. You can play from it too.'} Switch with v1 / v2 at the top; everyone who joined follows.</p></div>
+  <div class="card"><p class="mut">${c.gm?'You run the game from this phone with a full script, see every role and pick who dies. You don’t play.':'The phone narrates, collects everyone’s night moves and counts the votes. You can play from it too.'} Change it with <b>Host is god</b> at the top; everyone who joined follows.</p></div>
   <div class="card"><p class="mut">Join code</p><div class="big">${esc(H.code.toUpperCase())}</div><p style="margin-top:8px">Send everyone the invite link. They type their name and tap <b>Join game</b>; the code is filled in for them.</p><button class="btn pri wide" style="margin-top:14px" data-act="share">Share invite link</button><p class="mut" style="margin-top:10px;overflow-wrap:anywhere;font-size:14px">${esc(invite())}</p></div>
   <div class="card"><div class="row"><h2 class="grow" style="margin:0">At the table</h2><span class="chip">${n}/${MAXP}</span></div><div class="list" style="margin-top:12px">${H.P.map(p=>`<div class="who">${av(p.nm)}<span class="grow">${esc(p.nm)}${p.me?' <span class="mut">· you, on this phone</span>':''}</span>${p.me?'':`<button class="ib" data-act="kick" data-id="${esc(p.id)}" aria-label="Remove ${esc(p.nm)}">✕</button>`}</div>`).join('')||'<p class="mut">No one yet. Names appear here as people join.</p>'}</div>
   ${H.excl.length?`<button class="btn ghost" data-act="unkick">Let removed players back in (${H.excl.length})</button>`:''}</div>
@@ -728,8 +731,9 @@ function hostLobby(){
 /* ---------- render ---------- */
 function paintTop(){
   const live=MODE&&CODE,hp=MODE==='play'&&hostPeer(),gm=MODE==='host'&&H?!!H.cfg.gm:!!(hp&&hp.presence.s&&hp.presence.s.gm);
-  $('#chip').innerHTML=live?`<span class="chip">${esc(CODE.toUpperCase())}${MODE==='play'&&hp?(gm?' · v2':' · v1'):''}</span>`:'';
-  $('#mode').innerHTML=MODE==='host'&&H?`<span class="seg" role="group" aria-label="Game mode"><button data-mode="0" aria-pressed="${!gm}" class="${ui.confirm==='mode0'?'ask':''}" title="v1: the phone is the god">v1</button><button data-mode="1" aria-pressed="${gm}" class="${ui.confirm==='mode1'?'ask':''}" title="v2: a person is the god">v2</button></span>`:'';
+  $('#chip').innerHTML=live?`<span class="chip">${esc(CODE.toUpperCase())}${MODE==='play'&&hp&&gm?' · Host is god':''}</span>`:'';
+  const ask=ui.confirm==='mode0'||ui.confirm==='mode1';
+  $('#mode').innerHTML=MODE==='host'&&H?`<div class="hg"><span>Host is god<small>${ask?'Tap again to restart the game this way':gm?'You run it with a script and see every role':'The phone runs the game'}</small></span><button class="sw${ask?' ask':''}" role="switch" aria-checked="${gm}" aria-label="Host is god" data-mode="${gm?0:1}"><span></span></button></div>`:'';
   $('#conn').className='dot '+(CONN==='on'?'on':CONN==='off'||CONN==='none'?'off':'');
   $('#conn').title=CONN==='on'?'Connected':CONN==='none'?'Live play unavailable':'Connecting';
   const snd=$('#snd');snd.hidden=MODE!=='host'||!H;if(H)snd.textContent=H.cfg.snd?'Voice':'Muted';
