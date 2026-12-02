@@ -40,12 +40,13 @@ p{margin:0}
 .dot.on{background:var(--ok)}.dot.off{background:var(--red)}
 .scene{position:relative;height:clamp(120px,26vw,200px);overflow:hidden;border-bottom:1px solid var(--ln)}
 .scene svg{position:absolute;inset:0;width:100%;height:100%}
+#scene{position:absolute;inset:0}
 .stars{opacity:var(--st);transition:opacity 1.2s}
 .orb{fill:var(--orb);transition:transform 1.4s ease,fill 1.2s;transform-box:fill-box;transform-origin:center}
 .bite{fill:var(--sky1);opacity:calc(1 - var(--sun));transition:opacity 1.2s}
 body[data-time=day] .orb{transform:translate(-120px,-6px) scale(1.15)}
-.wins rect{fill:color-mix(in srgb,var(--near) 55%,var(--far))}
-.wins rect.on{fill:var(--win)}
+.wins rect{fill:color-mix(in srgb,var(--near) 55%,var(--far));transition:fill .9s}
+.wins rect.on{fill:var(--win);transition-delay:var(--dl,0s)}
 .cone,.pool{opacity:calc(1 - var(--sun));transition:opacity 1.2s}
 main{max-width:640px;margin:0 auto;padding:22px max(16px,env(safe-area-inset-left)) 56px;display:grid;gap:16px}
 .card{background:var(--sf);border:1px solid var(--ln);border-radius:18px;padding:18px}
@@ -124,12 +125,42 @@ details summary{cursor:pointer;font-weight:800;min-height:28px}
 details ol{padding-left:20px;margin:10px 0 0;display:grid;gap:8px;color:var(--mut)}
 #toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,40px);opacity:0;background:var(--ink);color:var(--bg);font-weight:800;padding:12px 18px;border-radius:12px;transition:.25s;z-index:9;max-width:calc(100% - 32px);pointer-events:none}
 #toast.on{opacity:1;transform:translate(-50%,0)}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@property --sky1{syntax:'<color>';inherits:true;initial-value:#2a1633}
+@property --sky2{syntax:'<color>';inherits:true;initial-value:#6a2c4c}
+@property --far{syntax:'<color>';inherits:true;initial-value:#2e1f37}
+@property --near{syntax:'<color>';inherits:true;initial-value:#100a13}
+body{transition:--sky1 1.4s ease,--sky2 1.4s ease,--far 1.4s ease,--near 1.4s ease}
+.scene{transition:height .8s ease}
+body[data-time=night] .scene{height:clamp(150px,36vw,250px)}
+/* night stages: who is awake */
+.zz,.eyes,.doc,.beam{opacity:0;transition:opacity .9s;pointer-events:none}
+body[data-stage=sleep] .zz,body[data-stage=m] .zz,body[data-stage=d] .zz,body[data-stage=x] .zz{opacity:1}
+body[data-stage=sleep] .wins rect,body[data-stage=m] .wins rect,body[data-stage=d] .wins rect,body[data-stage=x] .wins rect{fill:#1b1426;transition-delay:0s}
+body[data-stage=sleep]{--sky1:#05051a;--sky2:#1c1534}
+body[data-stage=m]{--sky1:#1c0309;--sky2:#62101f;--far:#2c0d16}
+body[data-stage=m] .eyes{opacity:1}
+body[data-stage=d]{--sky1:#03140f;--sky2:#0f3d2e;--far:#12291f}
+body[data-stage=d] .doc{opacity:1}
+body[data-stage=x]{--sky1:#040a1e;--sky2:#15305f;--far:#141d38}
+body[data-stage=x] .beam{opacity:1}
+body[data-stage=wake]{--sky1:#2d2147;--sky2:#e3936f;--far:#5b3a52}
+.zz text{animation:zz 3.6s ease-in infinite;transform-box:fill-box}
+@keyframes zz{0%{transform:translate(0,6px);opacity:0}25%{opacity:.85}100%{transform:translate(12px,-26px);opacity:0}}
+.eye{animation:blink 4.2s infinite;transform-box:fill-box;transform-origin:center}
+@keyframes blink{0%,88%,100%{transform:scaleY(1)}93%{transform:scaleY(.1)}}
+.ring{animation:ring 2.4s ease-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes ring{0%{transform:scale(.5);opacity:.9}100%{transform:scale(2.3);opacity:0}}
+.sweep{animation:sweep 5s ease-in-out infinite;transform-box:view-box;transform-origin:598px 171px}
+@keyframes sweep{0%,100%{transform:rotate(-9deg)}50%{transform:rotate(13deg)}}
+.cap{position:absolute;left:max(16px,4vw);bottom:10px;display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:99px;background:rgba(12,7,14,.8);color:#f5eee4;font-weight:800;font-size:14px;opacity:0;transform:translateY(8px);transition:opacity .5s,transform .5s;pointer-events:none}
+.cap.on{opacity:1;transform:none}
+.cap i{width:9px;height:9px;border-radius:50%;flex:none}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}.zz text,.eye,.ring,.sweep{animation:none}}
 </style>
 </head>
 <body data-time="dusk">
 <header class="bar"><span class="brand">Mafia</span><span id="chip"></span><span id="mode"></span><span id="conn" class="dot" title="Connection"></span><button id="snd" class="ib" hidden>Voice on</button></header>
-<div class="scene" id="scene"></div>
+<div class="scene"><div id="scene"></div><div class="cap" id="cap" aria-live="polite"></div></div>
 <main id="app"><h1>Mafia</h1><p class="lead">Loading the town…</p></main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
@@ -241,11 +272,17 @@ const av=n=>{let h=0;for(const c of String(n))h=(h*31+c.charCodeAt(0))>>>0;retur
 for(let i=0;i<80;i++)stars+=`<circle cx="${(r()*800).toFixed(1)}" cy="${(r()*120).toFixed(1)}" r="${(r()*1.3+.4).toFixed(2)}"/>`;
 for(let x=-10;x<810;){const w=36+r()*56,h=70+r()*80;far+=`<rect x="${x.toFixed(1)}" y="${(G-h).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;if(r()<.3)far+=`<rect x="${(x+w/2-3).toFixed(1)}" y="${(G-h-16).toFixed(1)}" width="6" height="16"/>`;x+=w+3}
 for(let x=-6;x<810;){if(x>505&&x<650){x=650;continue}const w=48+r()*66,h=44+r()*76,y=G-h;near+=`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h+2}"/>`;if(r()<.35)near+=`<path d="M${(x-3).toFixed(1)} ${y.toFixed(1)}h${(w+6).toFixed(1)}l-6 -8h${(-w+6).toFixed(1)}z"/>`;
-  const cols=Math.floor((w-10)/14),rows=Math.floor((h-14)/18);for(let c=0;c<cols;c++)for(let k=0;k<rows;k++)wins+=`<rect class="${r()<.33?'on':''}" x="${(x+8+c*14).toFixed(1)}" y="${(y+10+k*18).toFixed(1)}" width="7" height="9"/>`;x+=w+2}
-$('#scene').innerHTML=`<svg viewBox="0 0 800 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sky1)"/><stop offset="1" style="stop-color:var(--sky2)"/></linearGradient><linearGradient id="cn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--win);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--win);stop-opacity:0"/></linearGradient><radialGradient id="gl"><stop offset="0" style="stop-color:var(--win);stop-opacity:.5"/><stop offset="1" style="stop-color:var(--win);stop-opacity:0"/></radialGradient></defs>
+  const cols=Math.floor((w-10)/14),rows=Math.floor((h-14)/18);for(let c=0;c<cols;c++)for(let k=0;k<rows;k++)wins+=`<rect ${r()<.33?`class="on" style="--dl:${(Math.random()*1.8).toFixed(2)}s"`:''} x="${(x+8+c*14).toFixed(1)}" y="${(y+10+k*18).toFixed(1)}" width="7" height="9"/>`;x+=w+2}
+let zz='';[[205,70],[292,56],[380,68],[462,58],[248,92],[420,90]].forEach(([x,y],k)=>[0,1,2].forEach(j=>zz+=`<text x="${x+j*7}" y="${y-j*8}" font-size="${10+j*4}" style="animation-delay:${(k*.6+j*1.2).toFixed(1)}s">z</text>`));
+let eyes='';[[214,168],[262,182],[318,172],[366,186],[412,166],[458,178],[494,170]].forEach(([x,y],k)=>eyes+=`<g class="eye" style="animation-delay:${(k*.55).toFixed(2)}s"><ellipse cx="${x}" cy="${y}" rx="2.8" ry="1.7"/><ellipse cx="${x+8}" cy="${y}" rx="2.8" ry="1.7"/></g>`);
+const night=`<g class="zz" font-family="Limelight,Georgia,serif" fill="#e8ddf2">${zz}</g>
+<g class="eyes"><circle cx="607" cy="155" r="16" fill="url(#rg)"/><g fill="#ff3b4e">${eyes}<g class="eye"><circle cx="604.6" cy="153.2" r="1.3"/><circle cx="609.4" cy="153.2" r="1.3"/></g></g></g>
+<g class="doc"><circle cx="330" cy="64" r="34" fill="url(#dg)"/><circle class="ring" cx="330" cy="64" r="16" fill="none" stroke="#4cc89c" stroke-width="2"/><circle class="ring" cx="330" cy="64" r="16" fill="none" stroke="#4cc89c" stroke-width="2" style="animation-delay:1.2s"/><path d="M325 53h10v6h6v10h-6v6h-10v-6h-6v-10h6z" fill="#4cc89c"/></g>
+<g class="beam"><path class="sweep" d="M598 171L292 108L312 204Z" fill="url(#bm)"/><circle cx="598" cy="171" r="2.6" fill="#dbe8ff"/></g>`;
+$('#scene').innerHTML=`<svg viewBox="0 0 800 220" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><linearGradient id="sk" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--sky1)"/><stop offset="1" style="stop-color:var(--sky2)"/></linearGradient><linearGradient id="cn" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--win);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--win);stop-opacity:0"/></linearGradient><radialGradient id="gl"><stop offset="0" style="stop-color:var(--win);stop-opacity:.5"/><stop offset="1" style="stop-color:var(--win);stop-opacity:0"/></radialGradient><radialGradient id="rg"><stop offset="0" stop-color="#ff3b4e" stop-opacity=".45"/><stop offset="1" stop-color="#ff3b4e" stop-opacity="0"/></radialGradient><radialGradient id="dg"><stop offset="0" stop-color="#4cc89c" stop-opacity=".5"/><stop offset="1" stop-color="#4cc89c" stop-opacity="0"/></radialGradient><linearGradient id="bm" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#dbe8ff" stop-opacity=".6"/><stop offset="1" stop-color="#7aa9ff" stop-opacity="0"/></linearGradient></defs>
 <rect width="800" height="220" fill="url(#sk)"/><g class="stars" fill="#fff">${stars}</g>
-<circle class="orb" cx="700" cy="52" r="26"/><circle class="bite" cx="712" cy="44" r="23"/>
-<g fill="var(--far)">${far}</g><g fill="var(--near)">${near}</g><g class="wins">${wins}</g>
+<circle class="orb" cx="652" cy="50" r="24"/><circle class="bite" cx="663" cy="42" r="21"/>
+<g fill="var(--far)">${far}</g><g fill="var(--near)">${near}</g><g class="wins">${wins}</g>${night}
 <path class="cone" d="M552 118L512 200h94L566 118z" fill="url(#cn)"/><ellipse class="pool" cx="560" cy="200" rx="74" ry="9" fill="url(#gl)"/>
 <g fill="var(--near)"><rect x="556" y="112" width="5" height="88"/><path d="M547 113h23l-4-9h-15z"/><path d="M596 200l3-38q8-8 16 0l3 38z"/><circle cx="607" cy="153" r="6"/><ellipse cx="607" cy="148" rx="11" ry="2.6"/><path d="M600.5 148q0-9 6.5-9t6.5 9z"/><path d="M600 166l-5 18h4l4-14z"/></g>
 <circle cx="558.5" cy="114" r="3" fill="var(--win)" class="cone"/><rect y="198" width="800" height="22" fill="var(--near)"/></svg>`})();
@@ -464,6 +501,7 @@ function pubState(){
   if(H.ph==='ext'){s.dn=flags(H.ext);s.Y=H.P.map((_,i)=>H.ext[i]===undefined?'':H.ext[i])}
   if(H.ph==='vote'){s.dn=flags(H.votes);s.V=H.P.map((_,i)=>H.votes[i]===undefined?'':H.votes[i])}
   if(H.ph==='verdict')s.V=H.lastV;
+  if(H.cfg.gm&&H.ph==='night')s.st=gSteps()[H.ns];
   s.L=H.E.filter(e=>'kqot'.includes(e[0]));
   if(H.ph==='end'){s.R=H.R;s.L=H.E;s.win=H.win;s.V=H.lastV}
   return s;
@@ -779,10 +817,24 @@ function render(){
   app.innerHTML=MODE==='host'&&H?viewHost():MODE==='play'?viewPlay():viewHome();
   if(fid){const el=document.getElementById(fid);if(el){el.focus();try{el.setSelectionRange(ss,ss)}catch(e){}}}
   document.body.dataset.time=p.ph==='night'?'night':['day','ext','vote','verdict'].includes(p.ph)?'day':p.ph==='end'?(p.win==='m'?'red':'day'):'dusk';
-  paintTop();paintClock();
+  paintTop();paintClock();paintStage();
+}
+const CAP={sleep:'The town is asleep',m:'The Mafia are awake',d:'The Doctor is awake',x:'The Detective is awake',wake:'The town wakes up'};
+const CAPC={m:'var(--red)',d:'var(--doc)',x:'var(--det)',wake:'var(--vil)'};
+function stageNow(){
+  const s=MODE==='host'&&H?(H.ph==='lobby'?null:pubState()):MODE==='play'?((hostPeer()||{presence:{}}).presence.s||null):null;
+  if(!s||s.ph!=='night')return '';
+  if(s.gm)return s.st||'sleep';
+  const c=s.c||[1,0,0],cyc=['sleep','m',...(c[1]?['d']:[]),...(c[2]?['x']:[])];
+  return cyc[Math.floor(Date.now()/5000)%cyc.length];
+}
+function paintStage(){
+  const st=stageNow();if((document.body.dataset.stage||'')===st)return;
+  document.body.dataset.stage=st;const cap=$('#cap');
+  if(st){cap.innerHTML=`<i style="background:${CAPC[st]||'#bdacc0'}"></i>${CAP[st]}`;cap.classList.add('on')}else cap.classList.remove('on');
 }
 function paintClock(){document.querySelectorAll('[data-end]').forEach(el=>{const left=Math.max(0,+el.dataset.end-Date.now()),sec=Math.ceil(left/1000);el.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');el.classList.toggle('low',sec<=15)})}
-setInterval(()=>{paintClock();if(MODE==='host'&&H&&H.ph==='day')tick()},500);
+setInterval(()=>{paintClock();paintStage();if(MODE==='host'&&H&&H.ph==='day')tick()},500);
 setInterval(()=>{if(MODE==='host'&&H&&H.ph!=='lobby')publish()},15000);
 
 /* ---------- input ---------- */
@@ -811,7 +863,7 @@ document.addEventListener('click',e=>{
     'm-'(){H.cfg.m=Math.max(1,mCount(H.P.length)-1);hostSync()},'m+'(){H.cfg.m=Math.min(maxM(H.P.length),mCount(H.P.length)+1);hostSync()},
     't-'(){H.cfg.t=Math.max(1,H.cfg.t-1);hostSync()},'t+'(){H.cfg.t=Math.min(15,H.cfg.t+1);hostSync()},
     start(){startGame()},
-    begin(){const al=alive();al.every(i=>H.ready[i])?begin():twoStep('begin',begin)},
+    begin(){const al=alive();H.cfg.gm||al.every(i=>H.ready[i])?begin():twoStep('begin',begin)},
     dawn(){twoStep('dawn',dawn)},
     plus(){H.end=Math.max(H.end,Date.now())+60000;H.ver++;publish();persist();render()},
     openvote(){twoStep('openvote',()=>go('vote'))},
